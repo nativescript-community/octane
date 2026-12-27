@@ -1,6 +1,6 @@
 # @nativescript-community/vite-octane
 
-The [Octane](https://octanejs.dev) flavor for [`@nativescript/vite`](https://www.npmjs.com/package/@nativescript/vite): a config helper that runs `@octanejs/vite-plugin` inside a NativeScript Vite build, and the Vite HMR strategy that applies Octane component edits to a running app without a restart.
+The [Octane](https://octanejs.dev) flavor for [`@nativescript/vite`](https://www.npmjs.com/package/@nativescript/vite): a config helper that runs `@octanejs/vite-plugin` inside a NativeScript Vite build, where Octane component edits apply to a running app without a restart.
 
 Octane renders NativeScript views through `@nativescript-community/octane`, a universal host driver that applies Octane's host commands to `@nativescript/core` views. This package wires that renderer into the build.
 
@@ -40,21 +40,24 @@ ns debug android
 
 `npx nativescript-vite init` recognises the package and generates the config above.
 
+Options besides `octane`: `typeCheck` and `baseConfig`, the options every `@nativescript/vite` flavor takes (such as `offlineFallback`).
+
 ## What a save does
 
-Octane's compiler wraps every exported component in `hmrUniversalComponent` and emits `import.meta.hot.accept(...)` while the dev server is serving. The strategy in this package sequences the device's hot registry around that:
+Octane's compiler wraps every exported component in `hmrUniversalComponent` and emits standard `import.meta.hot` code while the dev server is serving. `@nativescript/vite` runs Vite's own HMR protocol on the device, so this package only keeps `@octanejs/vite-plugin` from asking for full reloads, which would restart the app:
 
-| You edit                                                     | What happens                                                                                                                                |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| a `.tsx` component                                           | the live wrapper receives the new render function; its owners re-render in place; hook state survives                                       |
-| a plain module a component imports                           | the reverse import graph is walked to the nearest accepting importer, which is evicted and re-imported                                      |
-| a worker script                                              | never re-imported in the main realm; the module that accepts it by path (`import.meta.hot.accept('./my.worker', respawn)`) takes the update |
-| a module that accepts itself (a registry kept in `hot.data`) | re-evaluates in place                                                                                                                       |
-| something nothing accepts (the entry, the driver)            | every app-owned module is evicted and the entry re-imported in process — `@nativescript/core` and vendor modules stay warm                  |
+| You edit                                                     | What happens                                                                                             |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| a `.tsx` or `.tsrx` component                                | the live wrapper receives the new render function; its owners re-render in place; hook state survives    |
+| a plain module a component imports                           | the nearest importers that accept updates re-evaluate                                                    |
+| a module that accepts itself (a registry kept in `hot.data`) | re-evaluates in place                                                                                    |
+| something nothing accepts (the entry, the driver)            | the app reboots in process: the entry re-evaluates and its `Application.run` call replaces the root view |
 
-A module that throws while re-evaluating is reported; the app keeps running the previous revision and the next good save applies in place. A dev-server restart (editing the renderer config) becomes one ordered graph reload.
+A reboot doesn't unmount the roots the previous evaluation of the entry created. Do that in the entry:
 
-Which accept callback fires is the one Octane-specific decision in here. Vite keeps the callbacks of a module's _latest_ evaluation; the wrapper that owns the live owners belongs to its _first_ evaluation, so the strategy anchors on that callback and keeps firing it.
+```ts
+import.meta.hot?.dispose(() => root.unmount());
+```
 
 ## Peer versions
 

@@ -1,34 +1,32 @@
 import { octane, type OctanePluginOptions } from '@octanejs/vite-plugin';
-import { mergeConfig, type UserConfig } from 'vite';
+import { mergeConfig, type Plugin, type UserConfig } from 'vite';
 import {
+  applyDependencyConfigs,
   baseConfig,
   getTypeCheckPlugins,
   registerFrameworkFlavor,
+  type BaseConfigOptions,
   type TypeCheckControlOptions,
 } from '@nativescript/vite/framework';
 import { nativeScriptRenderers } from '@nativescript-community/octane/config';
-import { octaneServerStrategy } from './server/strategy.js';
+import { withoutFullReload } from './hot-update.js';
 
-export { octaneServerStrategy } from './server/strategy.js';
-
-/**
- * The flavor registers when this module evaluates, which is before any config
- * helper below can call `baseConfig` — the HMR plugins the base config
- * installs look the server strategy up by name, and the device bundle is
- * seeded with the client module's path at the same time.
- */
 registerFrameworkFlavor({
   flavor: 'octane',
-  server: octaneServerStrategy,
-  client: '@nativescript-community/vite-octane/client',
-  // The compiler rewrites `from 'octane'` in the components it owns to
-  // `@nativescript-community/octane`, which imports only
-  // `octane/universal/native`. Seeded as a dependency root, `octane` would
-  // vendor its DOM runtime into the dev deps bundle wholesale.
-  vendor: { exclude: ['octane'] },
+  server: {
+    flavor: 'octane',
+    // An Octane app starts through `Application.run`, like a plain TypeScript one.
+    entryBoundary: {
+      module: '@nativescript/vite/hmr/frameworks/core/client/reboot.js',
+      dispose: 'prepareHmrReboot',
+      settled: 'whenHmrRebootSettled',
+    },
+  },
 });
 
 export interface OctaneConfigOptions extends TypeCheckControlOptions {
+  /** Options every `@nativescript/vite` flavor config takes, such as `offlineFallback`. */
+  baseConfig?: BaseConfigOptions;
   /**
    * Options for `@octanejs/vite-plugin`. A NativeScript renderer is not one
    * of Octane's built-ins, so `renderers` defaults to the registry of
@@ -40,12 +38,9 @@ export interface OctaneConfigOptions extends TypeCheckControlOptions {
 }
 
 /**
- * Octane renders NativeScript views through a universal host driver the app
- * owns (`octane/universal/native` + a driver that applies host commands to
- * `@nativescript/core` views), with no DOM involved, so the flavor carries no
- * XML registration, no bundler context and no JSX runtime shim. The Octane
- * compiler emits self-accepting `import.meta.hot` wiring while the dev server
- * is serving; the client strategy in `./client` drives that on device.
+ * Vite config for Octane apps rendered by `@nativescript-community/octane`.
+ * Octane's compiler emits the self-accepting `import.meta.hot` wiring that
+ * updates components in place.
  */
 export const octaneConfig = (
   { mode }: { mode: string },
@@ -55,10 +50,23 @@ export const octaneConfig = (
     renderers: nativeScriptRenderers(),
     ...options.octane,
   };
-  return mergeConfig(baseConfig({ mode, flavor: 'octane' }), {
-    plugins: [
-      ...getTypeCheckPlugins('typescript', options.typeCheck),
-      ...octane(octaneOptions),
-    ],
+  const config = mergeConfig(
+    baseConfig({
+      ...options.baseConfig,
+      mode,
+      flavor: 'octane',
+      dependencyConfigs: 'last',
+    }),
+    {
+      plugins: [
+        ...getTypeCheckPlugins('typescript', options.typeCheck),
+        ...withoutFullReload(octane(octaneOptions) as Plugin[]),
+      ],
+    },
+  );
+  return applyDependencyConfigs(config, {
+    mode,
+    flavor: 'octane',
+    dependencyConfigs: options.baseConfig?.dependencyConfigs,
   });
 };
